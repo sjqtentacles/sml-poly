@@ -7,7 +7,9 @@
    zero polynomial is the empty list. This invariant is established by `norm`
    and maintained by every operation that can produce trailing zeros. *)
 
-functor Poly (R : RING) :> POLY where type coeff = R.t =
+(* `var` is the variable name used by `toString`. *)
+functor PolyVar (structure R : RING
+                 val var : string) :> POLY where type coeff = R.t =
 struct
   type coeff = R.t
 
@@ -115,9 +117,13 @@ struct
           [] => R.toString R.zero
         | xs =>
             let
+              (* a sum (nested polynomial) needs parentheses as a factor *)
+              fun factor c =
+                  let val s = R.toString c
+                  in if String.isSubstring " + " s then "(" ^ s ^ ")" else s end
               fun term (c, 0) = R.toString c
-                | term (c, 1) = R.toString c ^ "*x"
-                | term (c, n) = R.toString c ^ "*x^" ^ Int.toString n
+                | term (c, 1) = factor c ^ "*" ^ var
+                | term (c, n) = factor c ^ "*" ^ var ^ "^" ^ Int.toString n
               fun go (_, []) = []
                 | go (i, c :: cs) =
                     if isZero c then go (i + 1, cs)
@@ -128,6 +134,10 @@ struct
                 | parts => String.concatWith " + " parts
             end
 end
+
+functor Poly (R : RING) :> POLY where type coeff = R.t =
+  PolyVar (structure R = R
+           val var = "x")
 
 functor PolyField (F : FIELD) :> POLY_FIELD where type coeff = F.t =
 struct
@@ -143,7 +153,9 @@ struct
                else scale (F.inv lc, p)
             end
 
-  (* Long division over a field. *)
+  (* Long division over a field. Each step drops the leading term of the
+     running remainder by position, not by relying on it to cancel to zero:
+     over an inexact field it may not. *)
   fun divMod (a, b) =
       let
         val bl = toList b
@@ -152,23 +164,29 @@ struct
         else
           let
             val db = degree b
-            val lcb = leading b
-            val invB = F.inv lcb
-            fun loop (r, q) =
-                if equal (r, zero) orelse degree r < db
-                then (q, r)
+            val invB = F.inv (leading b)
+            val bv = Vector.fromList bl
+            val r = Array.fromList (toList a)
+            (* k is the degree of the quotient term, q the terms above it *)
+            fun loop (k, q) =
+                if k < 0 then q
                 else
                   let
-                    val dr = degree r
-                    val factorCoeff = F.mul (leading r, invB)
-                    val factor = monomial (factorCoeff, dr - db)
-                    val r' = sub (r, mul (factor, b))
-                    val q' = add (q, factor)
+                    val c = F.mul (Array.sub (r, k + db), invB)
+                    fun reduce i =
+                        if i >= db then ()
+                        else
+                          ( Array.update (r, k + i,
+                              F.add (Array.sub (r, k + i),
+                                     F.neg (F.mul (c, Vector.sub (bv, i)))))
+                          ; reduce (i + 1) )
                   in
-                    loop (r', q')
+                    reduce 0; loop (k - 1, c :: q)
                   end
+            val q = loop (Array.length r - 1 - db, [])
+            val rlen = Int.min (db, Array.length r)
           in
-            loop (a, zero)
+            (fromList q, fromList (List.tabulate (rlen, fn i => Array.sub (r, i))))
           end
       end
 
@@ -275,6 +293,8 @@ end
 
 (* ---- Ready-made instances ---------------------------------------------- *)
 
+(* The default `int`: 32 bits on MLton, where larger results raise Overflow,
+   and 63 bits on Poly/ML. Use IntInfRing if coefficients may outgrow it. *)
 structure IntRing : RING =
 struct
   type t = int
@@ -285,6 +305,19 @@ struct
   fun mul (a, b) = a * b
   fun equal (a, b) = a = b
   fun toString a = Int.toString a
+end
+
+(* Integers of any size: the same results on every compiler. *)
+structure IntInfRing : RING =
+struct
+  type t = IntInf.int
+  val zero : t = 0
+  val one  : t = 1
+  fun add (a : t, b) = a + b
+  fun neg (a : t) = ~a
+  fun mul (a : t, b) = a * b
+  fun equal (a : t, b) = a = b
+  fun toString a = IntInf.toString a
 end
 
 (* Rationals over IntInf, used as the field instance for divMod/gcd tests. *)
@@ -325,4 +358,5 @@ struct
 end
 
 structure IntPoly  = Poly (IntRing)
+structure BigIntPoly = Poly (IntInfRing)
 structure RatPoly  = PolyField (RatField)
