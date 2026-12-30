@@ -101,8 +101,11 @@ use "lib/github.com/sjqtentacles/sml-poly/poly.sml";
 
 ## Usage
 
-Two instances are provided out of the box: `IntPoly` (polynomials over the
-integers) and `RatPoly` (polynomials over the rationals, a `POLY_FIELD`).
+Three instances are provided out of the box: `IntPoly` (polynomials over the
+default `int`), `BigIntPoly` (over `IntInf.int`) and `RatPoly` (polynomials
+over the rationals, a `POLY_FIELD`). `IntPoly` raises `Overflow` when a
+coefficient outgrows `int`, which is 32 bits on MLton and 63 on Poly/ML; use
+`BigIntPoly` for the same results on both.
 
 ```sml
 structure P = IntPoly
@@ -139,6 +142,15 @@ Bivariate polynomials come for free by nesting:
 structure BiPoly = Poly (IntPoly)   (* coefficients are themselves polynomials *)
 ```
 
+`Poly` prints every variable as `x`. `PolyVar` takes the name to print, so that
+nested variables can be told apart:
+
+```sml
+structure XY = PolyVar (structure R = IntPoly val var = "y")
+val p = XY.fromList [IntPoly.zero, IntPoly.fromList [1, 1]]
+val () = print (XY.toString p ^ "\n")   (* (1 + 1*x)*y *)
+```
+
 ## Example
 
 [`examples/demo.sml`](examples/demo.sml) evaluates and differentiates an
@@ -167,7 +179,7 @@ sml.pkg                                         smlpkg manifest
 Makefile                                        build + test
 lib/github.com/sjqtentacles/sml-poly/
   poly.sig                                      RING/FIELD/POLY/POLY_FIELD signatures
-  poly.sml                                      Poly + PolyField functors, instances
+  poly.sml                                      PolyVar, Poly + PolyField functors, instances
   poly.mlb                                      MLB for consumers
 test/
   test.mlb                                      test basis (MLton)

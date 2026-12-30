@@ -81,10 +81,24 @@ fun runInt () =
     val () = check "not equal" (not (P.equal (p [1, 2], p [1, 3])))
 
     val () = check "toString x^2-1" (P.toString sq = "~1 + 1*x^2")
+
+    (* coefficients beyond 32 bits: (100000 + x)^2 *)
+    val big = BigIntPoly.fromList [100000, 1]
+    val () = check "BigIntPoly (100000+x)^2"
+                   (BigIntPoly.toList (BigIntPoly.mul (big, big))
+                    = [10000000000, 200000, 1])
+    val () = check "BigIntPoly toString"
+                   (BigIntPoly.toString (BigIntPoly.mul (big, big))
+                    = "10000000000 + 200000*x + 1*x^2")
+    val () = check "BigIntPoly derivative, eval"
+                   (BigIntPoly.eval (BigIntPoly.derivative (BigIntPoly.monomial (1, 20))) 10
+                    = 200000000000000000000)
   in () end
 
 (* ---- Bivariate: Poly(Poly(IntRing)) ------------------------------------ *)
 structure PP = Poly (IntPoly)
+structure PY = PolyVar (structure R = IntPoly val var = "y")
+structure PZ = PolyVar (structure R = PY val var = "z")
 
 fun runBivariate () =
   let
@@ -112,6 +126,24 @@ fun runBivariate () =
     val atY3 = PP.eval sq (IntPoly.fromList [3])
     val () = check "  (x+y)^2 at y=3 is (x+3)^2"
                    (IntPoly.toList atY3 = [9, 6, 1])
+
+    (* a coefficient that is a sum is parenthesized when it multiplies *)
+    val onePlusX = IntPoly.fromList [1, 1]
+    val () = check "nested toString parenthesizes (1+x)*x"
+                   (PP.toString (PP.fromList [IntPoly.zero, onePlusX])
+                    = "(1 + 1*x)*x")
+    val () = check "PolyVar names the variable: (1+x)*y"
+                   (PY.toString (PY.fromList [IntPoly.zero, onePlusX])
+                    = "(1 + 1*x)*y")
+    val () = check "PolyVar powers; constant term and monomials stay bare"
+                   (PY.toString (PY.fromList [onePlusX, IntPoly.x, onePlusX])
+                    = "1 + 1*x + 1*x*y + (1 + 1*x)*y^2")
+    val () = check "PolyVar three levels"
+                   (PZ.toString (PZ.fromList
+                      [PY.zero, PY.fromList [IntPoly.zero, onePlusX],
+                       PY.fromList [onePlusX, IntPoly.one]])
+                    = "((1 + 1*x)*y)*z + (1 + 1*x + 1*y)*z^2")
+    val () = check "PolyVar zero" (PY.toString PY.zero = "0")
   in () end
 
 (* ---- Field polynomials: divMod / gcd ----------------------------------- *)
@@ -156,6 +188,57 @@ fun runField () =
     (* monic: 2x + 4 -> x + 2 *)
     val () = check "monic scales leading to 1"
                    (FP.equal (FP.monic (fp [4, 2]), fp [2, 1]))
+  in () end
+
+(* ---- Division over an inexact field ------------------------------------- *)
+structure RealField : FIELD =
+struct
+  type t = real
+  val zero = 0.0
+  val one = 1.0
+  fun add (a : real, b) = a + b
+  fun neg (a : real) = ~a
+  fun mul (a : real, b) = a * b
+  fun equal (a, b) = Real.== (a, b)
+  fun inv x = 1.0 / x
+  fun toString x = Real.fmt (StringCvt.FIX (SOME 6)) x
+end
+structure RP = PolyField (RealField)
+
+fun runReal () =
+  let
+    fun close (p, xs) =
+        let
+          val n = Int.max (RP.degree p + 1, length xs)
+          fun at i = if i < length xs then List.nth (xs, i) else 0.0
+        in
+          List.all (fn i => Real.abs (RP.coeff (p, i) - at i) < 1E~9)
+                   (List.tabulate (n, fn i => i))
+        end
+    (* 1/49 is inexact, so 1 - (1/49)*49 is not 0.0 *)
+    val (q, r) = RP.divMod (RP.fromList [1.0, 1.0], RP.fromList [1.0, 49.0])
+    val () = check "real divMod (1+x)/(1+49x) quotient" (close (q, [1.0 / 49.0]))
+    val () = check "real divMod (1+x)/(1+49x) remainder" (close (r, [48.0 / 49.0]))
+    val () = check "real remainder has lower degree" (RP.degree r < 1)
+    val b = RP.fromList [3.0, ~7.0, 0.1]
+    val a = RP.fromList [1.0, 0.3, ~2.0, 0.7, 5.0, 1.1]
+    val (q2, r2) = RP.divMod (a, b)
+    val back = RP.add (RP.mul (q2, b), r2)
+    val () = check "real a = q*b + r up to rounding"
+                   (List.all (fn i => Real.abs (RP.coeff (back, i) - RP.coeff (a, i)) < 1E~6)
+                             (List.tabulate (6, fn i => i))
+                    andalso RP.degree r2 < 2 andalso RP.degree q2 = 3)
+    (* exact field: lower-degree dividend, constant divisor, zero dividend *)
+    fun same ((q, r), (q', r')) = FP.equal (q, q') andalso FP.equal (r, r')
+    val () = check "divMod degree a < degree b"
+                   (same (FP.divMod (fp [1, 2], fp [0, 0, 1]), (FP.zero, fp [1, 2])))
+    val () = check "divMod by a constant"
+                   (same (FP.divMod (fp [2, 4, 6], fp [2]), (fp [1, 2, 3], FP.zero)))
+    val () = check "divMod zero dividend"
+                   (same (FP.divMod (FP.zero, fp [1, 1]), (FP.zero, FP.zero)))
+    val () = check "divMod with gaps: x^5 / (x^2+1)"
+                   (same (FP.divMod (fp [0, 0, 0, 0, 0, 1], fp [1, 0, 1]),
+                          (fp [0, ~1, 0, 1], fp [0, 1])))
   in () end
 
 (* ---- Interpolation and Newton root refinement (exact, over rationals) --- *)
@@ -234,6 +317,7 @@ fun run () =
     val () = runInt ()
     val () = runBivariate ()
     val () = runField ()
+    val () = runReal ()
     val () = runInterp ()
   in
     Harness.run ()

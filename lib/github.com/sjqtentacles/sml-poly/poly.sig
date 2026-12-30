@@ -5,7 +5,8 @@
    The library is built around a `Poly` functor: given any structure matching
    `RING`, `Poly(R)` produces polynomials whose coefficients are drawn from
    `R`. Crucially, `Poly(R)` itself matches `RING`, so the construction nests:
-   `Poly(Poly(R))` gives bivariate polynomials.
+   `Poly(Poly(R))` gives bivariate polynomials. `PolyVar` is `Poly` with a
+   chosen variable name, so that `toString` can tell nested variables apart.
 
    For coefficient *fields* (where division is total except by zero), the
    `PolyField` functor additionally provides Euclidean division (`divMod`) and
@@ -44,6 +45,8 @@ sig
   val neg   : t -> t
   val mul   : t * t -> t
   val equal : t * t -> bool
+  (* Terms from low to high degree, e.g. `~1 + 1*x^2`. A coefficient of a
+     power of the variable is parenthesized if it is itself a sum. *)
   val toString : t -> string
 
   (* ...plus polynomial-specific operations. *)
@@ -85,7 +88,8 @@ sig
   include POLY
 
   (* `divMod (a, b)` returns (q, r) with a = q*b + r and degree r < degree b.
-     Raises Div if b is the zero polynomial. *)
+     Raises Div if b is the zero polynomial. Always terminates, also over an
+     inexact field such as `real`, where the identity holds up to rounding. *)
   val divMod : t * t -> t * t
   val div    : t * t -> t
   val rem    : t * t -> t
